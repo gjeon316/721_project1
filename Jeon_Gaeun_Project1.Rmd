@@ -1,0 +1,223 @@
+---
+title: "BIOSTAT 721 Project 1"
+author: "Gaeun Jeon"
+date: "`r Sys.Date()`"
+output:
+  word_document: default
+  html_document:
+    df_print: paged
+  pdf_document: default
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE)
+
+# libraries
+library(tidyverse)
+library(lubridate)
+library(knitr)
+library(gt)
+library(gtsummary)
+
+# load data
+patient <- read_csv("PatientData.csv")
+encounter <- read_csv("EncounterData.csv")
+
+# put patient data into encounter
+base_analytic <- encounter |>
+  left_join(patient, by = "MRN")
+```
+
+## Description on Dataset
+Here is some description on the base analytic dataset:
+
+* Granularity: Each row has information on the contact a patient has with her medical team. A patient can have multiple encounters.
+* Dimensions: There are 14 variables and 550 rows.
+* General description of variables:\
+
+```{r}
+# make table of describing each variable
+variable_dict <- tibble(
+  Variable_Name = names(base_analytic),
+  Description = c(
+    "Patient ID",
+    "Contact Date",
+    "Type of Encounter: hospital encounter/office visit",
+    "Temperature in Fahrenheit",
+    "Distress Score: 0 - 10",
+    "White Blood Cell Count",
+    "Body Mass Index",
+    "Date of Birth",
+    "Race: Black/White/Other",
+    "Financial Class: Medicare/Private",
+    "Ethnicity: Hispanic/Non-Hispanic",
+    "Hypertension: Y/N",
+    "Congestive Heart Failure: Y/N",
+    "Diabetes: Y/N"
+  )
+)
+
+# show table
+variable_dict |> kable()
+```
+
+## Data cleaning
+* For R to know the two date columns, they had to be converted in date form.
+* Encounter type, race, financial class, ethnicity, hypertension, congestive heart failure, and diabetes were converted to factor variables.
+* BMI had values of -989.00, so those values were converted to NA.\
+
+*These were decided by looking at tables for character types and ranges for number type variables before converting each variable.*
+```{r, include = FALSE}
+# look at content of each variable more carefully
+table(base_analytic$enc_type)
+table(base_analytic$race)
+table(base_analytic$financialclass)
+table(base_analytic$ethnicity)
+table(base_analytic$hypertension)
+table(base_analytic$CHF)
+table(base_analytic$diabetes)
+
+range(base_analytic$distress_score, na.rm = TRUE)
+range(base_analytic$WBC, na.rm = TRUE)
+range(base_analytic$BMI, na.rm = TRUE)
+range(base_analytic$temp, na.rm = TRUE)
+```
+
+```{r}
+# change date columns to date
+base_analytic$contact_date <- mdy(base_analytic$contact_date)
+base_analytic$DOB <- mdy(base_analytic$DOB)
+
+# change factor columns to factors
+base_analytic$enc_type <- factor(base_analytic$enc_type,
+  levels = c(
+    "Hospital Encounter",
+    "Office visit"
+  )
+)
+
+base_analytic$race <- factor(base_analytic$race,
+  levels = c(
+    "Black",
+    "Other",
+    "White"
+  )
+)
+
+base_analytic$financialclass <- factor(base_analytic$financialclass,
+  levels = c(
+    "Medicare",
+    "Private"
+  )
+)
+
+base_analytic$ethnicity <- factor(base_analytic$ethnicity,
+  levels = c(
+    "Hispanic",
+    "non-Hispanic"
+  )
+)
+
+base_analytic$hypertension <- factor(base_analytic$hypertension,
+  levels = c("N", "Y")
+)
+
+base_analytic$CHF <- factor(base_analytic$CHF,
+  levels = c("N", "Y")
+)
+
+base_analytic$diabetes <- factor(base_analytic$diabetes,
+  levels = c("N", "Y")
+)
+
+# change BMI -989 values to NA
+base_analytic <- base_analytic |>
+  mutate(BMI = na_if(BMI, -989.00))
+
+# check if type of each variable is correct with str(base_analytic)
+```
+
+```{r}
+# if WBC <1, change to 1
+base_analytic <- base_analytic |>
+  mutate(WBC = if_else(WBC < 1, 1, WBC))
+
+# change numbers into categories
+base_analytic <- base_analytic |>
+  mutate(
+    WBC = case_when(
+      WBC < 3.2 ~ "Low",
+      WBC >= 3.2 & WBC <= 9.8 ~ "Normal",
+      WBC > 9.8 ~ "High",
+      is.na(WBC) ~ "Not Taken"
+    ),
+    # change column into factor variable
+    WBC = factor(WBC, levels = c(
+      "Low",
+      "Normal",
+      "High",
+      "Not Taken"
+    ))
+  )
+```
+
+
+## Encounters within each WBC group
+```{r}
+# summarize by WBC category
+wbc_table <- base_analytic |>
+  group_by(WBC) |>
+  summarise(n_encounters = n()) |>
+  mutate(
+    percentage = n_encounters / sum(n_encounters)
+    # calculate percentages
+  )
+
+# print table
+wbc_table |>
+  gt() |>
+  tab_header(
+    title = "Distribution of WBC Categories",
+    subtitle = "Overall summary of patient encounters"
+  ) |>
+  cols_label(
+    WBC = "WBC Category",
+    n_encounters = "Number of Encounters",
+    percentage = "Percentage (%)"
+  ) |>
+  fmt_percent(
+    columns = percentage,
+    decimals = 1
+  )
+```
+
+
+## Characteristic Table
+```{r}
+# create table
+table_1 <- patient |>
+  # Select only the variables you want in your Table 1
+  select(race, ethnicity, financialclass, hypertension, CHF, diabetes) |>
+  # Generate the summary table
+  tbl_summary(
+    statistic = all_categorical() ~ "{n} ({p}%)",
+    # Format as Count (Percentage%)
+
+    missing = "ifany"
+    # Show missing counts if any rows are NA
+  ) |>
+  modify_header(label = "**Characteristic**") |>
+  # Clean up header labels
+  bold_labels()
+
+# Print the table
+table_1
+```
+
+### Version of R and packages
+This analysis was performed using `r R.version.string`.\
+`tidyverse` version: `r packageVersion("tidyverse")`\
+`lubridate` version: `r packageVersion("lubridate")`\
+`knitr` version: `r packageVersion("knitr")`\
+`gt` version: `r packageVersion("gt")`\
+`gtsummary` version: `r packageVersion("gtsummary")`
